@@ -1,0 +1,616 @@
+-- // =============================================
+-- // 🐸 FROG PARK ADMIN GUI - WITH FREEZE STYLES
+-- // =============================================
+
+-- // Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+-- // Player
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- // =============================================
+-- // GLOBAL STATE
+-- // =============================================
+
+local frozenPlayers = {}
+local freezeToolInstance = nil
+local helpToolInstance = nil
+local protectionEnabled = false
+local protectionConnection = nil
+local freezeStyle = 1 -- 1 = Tape+Mask, 2 = HogRope+Mask
+
+-- // Unequip items list
+local ALL_UNEQUIP_ITEMS = {
+    "sleepmask",
+    "ArmsRope",
+    "LegShackles",
+    "HogRope",
+    "GirlTape",
+    "mouthwrappedtape"
+}
+
+-- // =============================================
+-- // CORE FUNCTIONS
+-- // =============================================
+
+local function UnequipPlayer(targetPlayer)
+    for _, item in ipairs(ALL_UNEQUIP_ITEMS) do
+        task.spawn(function()
+            pcall(function()
+                ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, item, "Unequip")
+            end)
+        end)
+    end
+end
+
+local function StopFreeze(targetPlayer)
+    local data = frozenPlayers[targetPlayer]
+    if not data then return end
+    
+    data.spamming = false
+    
+    if data.connections then
+        for _, conn in ipairs(data.connections) do
+            conn:Disconnect()
+        end
+    end
+    
+    -- Unequip whatever was being spammed
+    task.spawn(function()
+        pcall(function()
+            ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "mouthwrappedtape", "Unequip")
+        end)
+    end)
+    task.spawn(function()
+        pcall(function()
+            ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "sleepmask", "Unequip")
+        end)
+    end)
+    task.spawn(function()
+        pcall(function()
+            ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "HogRope", "Unequip")
+        end)
+    end)
+    
+    frozenPlayers[targetPlayer] = nil
+end
+
+local function StartFreeze(targetPlayer)
+    if frozenPlayers[targetPlayer] and frozenPlayers[targetPlayer].spamming then
+        StopFreeze(targetPlayer)
+        return false
+    end
+    
+    local connections = {}
+    frozenPlayers[targetPlayer] = {
+        spamming = true,
+        connections = connections,
+        style = freezeStyle
+    }
+    
+    local spamConnection
+    spamConnection = RunService.Heartbeat:Connect(function()
+        if not frozenPlayers[targetPlayer] or not frozenPlayers[targetPlayer].spamming then
+            spamConnection:Disconnect()
+            return
+        end
+        
+        if freezeStyle == 1 then
+            -- Style 1: mouthwrappedtape + sleepmask
+            task.spawn(function()
+                pcall(function()
+                    ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "mouthwrappedtape", "Equip")
+                end)
+            end)
+            task.spawn(function()
+                pcall(function()
+                    ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "sleepmask", "Equip")
+                end)
+            end)
+        elseif freezeStyle == 2 then
+            -- Style 2: HogRope + sleepmask
+            task.spawn(function()
+                pcall(function()
+                    ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "HogRope", "Equip")
+                end)
+            end)
+            task.spawn(function()
+                pcall(function()
+                    ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "sleepmask", "Equip")
+                end)
+            end)
+        end
+    end)
+    
+    table.insert(connections, spamConnection)
+    return true
+end
+
+local function RestrainAll()
+    local players = Players:GetPlayers()
+    local totalOthers = #players - 1
+    if totalOthers <= 0 then return 0 end
+    
+    for _, targetPlayer in ipairs(players) do
+        if targetPlayer ~= LocalPlayer then
+            task.spawn(function()
+                pcall(function() ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "ArmsRope", "Equip") end)
+                pcall(function() ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "LegShackles", "Equip") end)
+                pcall(function() ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "HogRope", "Equip") end)
+                pcall(function() ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "sleepmask", "Equip") end)
+                pcall(function() ReplicatedStorage.AccessoryHandler:FireServer(targetPlayer, "GirlTape", "Equip") end)
+            end)
+        end
+    end
+    return totalOthers
+end
+
+local function UnequipAll()
+    local players = Players:GetPlayers()
+    local totalOthers = #players - 1
+    if totalOthers <= 0 then return 0 end
+    
+    for _, targetPlayer in ipairs(players) do
+        if targetPlayer ~= LocalPlayer then
+            StopFreeze(targetPlayer)
+            UnequipPlayer(targetPlayer)
+        end
+    end
+    return totalOthers
+end
+
+-- // =============================================
+-- // PROTECTION SYSTEM
+-- // =============================================
+
+local function StartProtection()
+    if protectionConnection then
+        protectionConnection:Disconnect()
+    end
+    
+    local lastTick = 0
+    protectionConnection = RunService.Heartbeat:Connect(function()
+        if not protectionEnabled then
+            protectionConnection:Disconnect()
+            protectionConnection = nil
+            return
+        end
+        
+        local currentTime = tick()
+        if currentTime - lastTick >= 0.8 then
+            lastTick = currentTime
+            UnequipPlayer(LocalPlayer)
+        end
+    end)
+end
+
+local function StopProtection()
+    protectionEnabled = false
+    if protectionConnection then
+        protectionConnection:Disconnect()
+        protectionConnection = nil
+    end
+end
+
+-- // =============================================
+-- // CREATE GUI
+-- // =============================================
+
+local ContainerGui = Instance.new("ScreenGui")
+ContainerGui.Name = "FrogParkAdmin"
+ContainerGui.Parent = PlayerGui
+ContainerGui.ResetOnSpawn = false
+
+-- // Main Panel
+local MainPanel = Instance.new("Frame")
+MainPanel.Name = "MainPanel"
+MainPanel.Size = UDim2.new(0, 225, 0, 310)
+MainPanel.Position = UDim2.new(0.5, -112, 0.12, 0)
+MainPanel.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+MainPanel.BackgroundTransparency = 0.5
+MainPanel.BorderSizePixel = 0
+MainPanel.Active = true
+MainPanel.Draggable = true
+MainPanel.Parent = ContainerGui
+
+local PanelCorner = Instance.new("UICorner")
+PanelCorner.CornerRadius = UDim.new(0, 12)
+PanelCorner.Parent = MainPanel
+
+local PanelStroke = Instance.new("UIStroke")
+PanelStroke.Color = Color3.fromRGB(50, 200, 80)
+PanelStroke.Thickness = 1.5
+PanelStroke.Transparency = 0.4
+PanelStroke.Parent = MainPanel
+
+-- // Top Bar
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Size = UDim2.new(1, 0, 0, 32)
+TopBar.Position = UDim2.new(0, 0, 0, 0)
+TopBar.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+TopBar.BackgroundTransparency = 0.5
+TopBar.BorderSizePixel = 0
+TopBar.Parent = MainPanel
+
+local TopBarCorner = Instance.new("UICorner")
+TopBarCorner.CornerRadius = UDim.new(0, 12)
+TopBarCorner.Parent = TopBar
+
+-- // Title
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Name = "TitleLabel"
+TitleLabel.Size = UDim2.new(1, -60, 1, 0)
+TitleLabel.Position = UDim2.new(0, 12, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "🐸 FROG PARK ADMIN"
+TitleLabel.TextColor3 = Color3.fromRGB(50, 220, 80)
+TitleLabel.TextTransparency = 0.3
+TitleLabel.TextSize = 12
+TitleLabel.Font = Enum.Font.GothamBlack
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TopBar
+
+-- // Minimize Button (-)
+local MinimizeButton = Instance.new("TextButton")
+MinimizeButton.Name = "MinimizeButton"
+MinimizeButton.Size = UDim2.new(0, 22, 0, 22)
+MinimizeButton.Position = UDim2.new(1, -54, 0, 5)
+MinimizeButton.BackgroundColor3 = Color3.fromRGB(255, 180, 30)
+MinimizeButton.BackgroundTransparency = 0.4
+MinimizeButton.Text = "−"
+MinimizeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+MinimizeButton.TextTransparency = 0.3
+MinimizeButton.TextSize = 16
+MinimizeButton.Font = Enum.Font.GothamBlack
+MinimizeButton.BorderSizePixel = 0
+MinimizeButton.AutoButtonColor = false
+MinimizeButton.Parent = TopBar
+
+local MinCorner = Instance.new("UICorner")
+MinCorner.CornerRadius = UDim.new(0, 6)
+MinCorner.Parent = MinimizeButton
+
+-- // Hide Button (X)
+local HideButton = Instance.new("TextButton")
+HideButton.Name = "HideButton"
+HideButton.Size = UDim2.new(0, 22, 0, 22)
+HideButton.Position = UDim2.new(1, -28, 0, 5)
+HideButton.BackgroundColor3 = Color3.fromRGB(255, 40, 40)
+HideButton.BackgroundTransparency = 0.4
+HideButton.Text = "✕"
+HideButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+HideButton.TextTransparency = 0.3
+HideButton.TextSize = 14
+HideButton.Font = Enum.Font.GothamBold
+HideButton.BorderSizePixel = 0
+HideButton.AutoButtonColor = false
+HideButton.Parent = TopBar
+
+local HideCorner = Instance.new("UICorner")
+HideCorner.CornerRadius = UDim.new(0, 6)
+HideCorner.Parent = HideButton
+
+-- // Minimized Bar
+local MinimizedBar = Instance.new("Frame")
+MinimizedBar.Name = "MinimizedBar"
+MinimizedBar.Size = UDim2.new(0, 180, 0, 28)
+MinimizedBar.Position = UDim2.new(0.5, -90, 0.12, 0)
+MinimizedBar.BackgroundColor3 = Color3.fromRGB(18, 18, 18)
+MinimizedBar.BackgroundTransparency = 0.5
+MinimizedBar.BorderSizePixel = 0
+MinimizedBar.Active = true
+MinimizedBar.Draggable = true
+MinimizedBar.Visible = false
+MinimizedBar.Parent = ContainerGui
+
+local MinBarCorner = Instance.new("UICorner")
+MinBarCorner.CornerRadius = UDim.new(0, 8)
+MinBarCorner.Parent = MinimizedBar
+
+local MinBarStroke = Instance.new("UIStroke")
+MinBarStroke.Color = Color3.fromRGB(50, 200, 80)
+MinBarStroke.Thickness = 1.5
+MinBarStroke.Transparency = 0.4
+MinBarStroke.Parent = MinimizedBar
+
+local MinBarLabel = Instance.new("TextLabel")
+MinBarLabel.Size = UDim2.new(1, -30, 1, 0)
+MinBarLabel.Position = UDim2.new(0, 8, 0, 0)
+MinBarLabel.BackgroundTransparency = 1
+MinBarLabel.Text = "🐸 FROG PARK ADMIN"
+MinBarLabel.TextColor3 = Color3.fromRGB(50, 220, 80)
+MinBarLabel.TextTransparency = 0.3
+MinBarLabel.TextSize = 11
+MinBarLabel.Font = Enum.Font.GothamBlack
+MinBarLabel.TextXAlignment = Enum.TextXAlignment.Left
+MinBarLabel.Parent = MinimizedBar
+
+local ExpandButton = Instance.new("TextButton")
+ExpandButton.Name = "ExpandButton"
+ExpandButton.Size = UDim2.new(0, 22, 0, 22)
+ExpandButton.Position = UDim2.new(1, -26, 0, 3)
+ExpandButton.BackgroundColor3 = Color3.fromRGB(50, 200, 80)
+ExpandButton.BackgroundTransparency = 0.4
+ExpandButton.Text = "+"
+ExpandButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ExpandButton.TextTransparency = 0.3
+ExpandButton.TextSize = 14
+ExpandButton.Font = Enum.Font.GothamBlack
+ExpandButton.BorderSizePixel = 0
+ExpandButton.AutoButtonColor = false
+ExpandButton.Parent = MinimizedBar
+
+local ExpCorner = Instance.new("UICorner")
+ExpCorner.CornerRadius = UDim.new(0, 6)
+ExpCorner.Parent = ExpandButton
+
+-- // Show Button
+local ShowButton = Instance.new("TextButton")
+ShowButton.Name = "ShowButton"
+ShowButton.Size = UDim2.new(0, 32, 0, 32)
+ShowButton.Position = UDim2.new(0.02, 0, 0.5, -16)
+ShowButton.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+ShowButton.BackgroundTransparency = 0.5
+ShowButton.Text = "🐸"
+ShowButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+ShowButton.TextTransparency = 0.3
+ShowButton.TextSize = 16
+ShowButton.Font = Enum.Font.Gotham
+ShowButton.BorderSizePixel = 0
+ShowButton.AutoButtonColor = false
+ShowButton.Visible = false
+ShowButton.Active = true
+ShowButton.Draggable = true
+ShowButton.Parent = ContainerGui
+
+local ShowCorner = Instance.new("UICorner")
+ShowCorner.CornerRadius = UDim.new(0, 8)
+ShowCorner.Parent = ShowButton
+
+local ShowStroke = Instance.new("UIStroke")
+ShowStroke.Color = Color3.fromRGB(50, 200, 80)
+ShowStroke.Thickness = 1.5
+ShowStroke.Transparency = 0.4
+ShowStroke.Parent = ShowButton
+
+-- // Minimize/Hide/Show Logic
+MinimizeButton.MouseButton1Click:Connect(function()
+    MainPanel.Visible = false
+    MinimizedBar.Visible = true
+    MinimizedBar.Position = MainPanel.Position
+end)
+
+ExpandButton.MouseButton1Click:Connect(function()
+    MinimizedBar.Visible = false
+    MainPanel.Visible = true
+    MainPanel.Position = MinimizedBar.Position
+end)
+
+HideButton.MouseButton1Click:Connect(function()
+    MainPanel.Visible = false
+    MinimizedBar.Visible = false
+    ShowButton.Visible = true
+end)
+
+ShowButton.MouseButton1Click:Connect(function()
+    MainPanel.Visible = true
+    MinimizedBar.Visible = false
+    ShowButton.Visible = false
+end)
+
+-- // Hover effects
+MinimizeButton.MouseEnter:Connect(function()
+    MinimizeButton.BackgroundTransparency = 0.2
+end)
+MinimizeButton.MouseLeave:Connect(function()
+    MinimizeButton.BackgroundTransparency = 0.4
+end)
+
+HideButton.MouseEnter:Connect(function()
+    HideButton.BackgroundTransparency = 0.2
+end)
+HideButton.MouseLeave:Connect(function()
+    HideButton.BackgroundTransparency = 0.4
+end)
+
+ExpandButton.MouseEnter:Connect(function()
+    ExpandButton.BackgroundTransparency = 0.2
+end)
+ExpandButton.MouseLeave:Connect(function()
+    ExpandButton.BackgroundTransparency = 0.4
+end)
+
+ShowButton.MouseEnter:Connect(function()
+    ShowButton.BackgroundTransparency = 0.3
+end)
+ShowButton.MouseLeave:Connect(function()
+    ShowButton.BackgroundTransparency = 0.5
+end)
+
+-- // =============================================
+-- // SCROLLING FRAME
+-- // =============================================
+
+local ScrollingFrame = Instance.new("ScrollingFrame")
+ScrollingFrame.Name = "ScrollingFrame"
+ScrollingFrame.Size = UDim2.new(1, -8, 1, -38)
+ScrollingFrame.Position = UDim2.new(0, 4, 0, 34)
+ScrollingFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 22)
+ScrollingFrame.BackgroundTransparency = 0.6
+ScrollingFrame.BorderSizePixel = 0
+ScrollingFrame.ScrollBarThickness = 3
+ScrollingFrame.ScrollBarImageColor3 = Color3.fromRGB(50, 200, 80)
+ScrollingFrame.ScrollBarImageTransparency = 0.5
+ScrollingFrame.CanvasSize = UDim2.new(0, 0, 0, 500)
+ScrollingFrame.Parent = MainPanel
+
+local ScrollCorner = Instance.new("UICorner")
+ScrollCorner.CornerRadius = UDim.new(0, 8)
+ScrollCorner.Parent = ScrollingFrame
+
+local UIListLayout = Instance.new("UIListLayout")
+UIListLayout.Name = "UIListLayout"
+UIListLayout.Padding = UDim.new(0, 6)
+UIListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+UIListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+UIListLayout.Parent = ScrollingFrame
+
+UIListLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+    ScrollingFrame.CanvasSize = UDim2.new(0, 0, 0, UIListLayout.AbsoluteContentSize.Y + 12)
+end)
+
+-- // =============================================
+-- // SECTION CREATOR FUNCTION
+-- // =============================================
+
+local function CreateSection(name, accentColor, subText, buttonText, layoutOrder, height)
+    local sectionHeight = height or 88
+    
+    local frame = Instance.new("Frame")
+    frame.Name = name .. "Frame"
+    frame.Size = UDim2.new(1, -12, 0, sectionHeight)
+    frame.BackgroundColor3 = Color3.fromRGB(24, 24, 24)
+    frame.BackgroundTransparency = 0.5
+    frame.BorderSizePixel = 0
+    frame.LayoutOrder = layoutOrder
+    frame.Parent = ScrollingFrame
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = frame
+    
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = accentColor
+    stroke.Thickness = 1
+    stroke.Transparency = 0.5
+    stroke.Parent = frame
+    
+    local sectionLabel = Instance.new("TextLabel")
+    sectionLabel.Size = UDim2.new(1, -8, 0, 14)
+    sectionLabel.Position = UDim2.new(0, 6, 0, 3)
+    sectionLabel.BackgroundTransparency = 1
+    sectionLabel.Text = name
+    sectionLabel.TextColor3 = accentColor
+    sectionLabel.TextTransparency = 0.3
+    sectionLabel.TextSize = 9
+    sectionLabel.Font = Enum.Font.GothamBlack
+    sectionLabel.TextXAlignment = Enum.TextXAlignment.Left
+    sectionLabel.Parent = frame
+    
+    local subLabel = Instance.new("TextLabel")
+    subLabel.Size = UDim2.new(1, -8, 0, 11)
+    subLabel.Position = UDim2.new(0, 6, 0, 18)
+    subLabel.BackgroundTransparency = 1
+    subLabel.Text = subText
+    subLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+    subLabel.TextTransparency = 0.4
+    subLabel.TextSize = 7
+    subLabel.Font = Enum.Font.Gotham
+    subLabel.TextXAlignment = Enum.TextXAlignment.Left
+    subLabel.Parent = frame
+    
+    local button = Instance.new("TextButton")
+    button.Size = UDim2.new(1, -12, 0, 25)
+    button.Position = UDim2.new(0, 6, 0, 34)
+    button.BackgroundColor3 = accentColor
+    button.BackgroundTransparency = 0.4
+    button.Text = buttonText
+    button.TextColor3 = Color3.fromRGB(255, 255, 255)
+    button.TextTransparency = 0.2
+    button.TextSize = 11
+    button.Font = Enum.Font.GothamBlack
+    button.BorderSizePixel = 0
+    button.AutoButtonColor = false
+    button.Parent = frame
+    
+    local btnCorner = Instance.new("UICorner")
+    btnCorner.CornerRadius = UDim.new(0, 5)
+    btnCorner.Parent = button
+    
+    local notifyLabel = Instance.new("TextLabel")
+    notifyLabel.Size = UDim2.new(1, -8, 0, 13)
+    notifyLabel.Position = UDim2.new(0, 6, 0, sectionHeight - 24)
+    notifyLabel.BackgroundTransparency = 1
+    notifyLabel.Text = ""
+    notifyLabel.TextColor3 = accentColor
+    notifyLabel.TextTransparency = 0.3
+    notifyLabel.TextSize = 8
+    notifyLabel.Font = Enum.Font.GothamBold
+    notifyLabel.TextXAlignment = Enum.TextXAlignment.Left
+    notifyLabel.Parent = frame
+    
+    button.MouseEnter:Connect(function()
+        button.BackgroundTransparency = 0.1
+    end)
+    button.MouseLeave:Connect(function()
+        button.BackgroundTransparency = 0.4
+    end)
+    
+    return {
+        Frame = frame,
+        SectionLabel = sectionLabel,
+        SubLabel = subLabel,
+        Button = button,
+        Notify = notifyLabel,
+        AccentColor = accentColor
+    }
+end
+
+-- // =============================================
+-- // SECTION 1: ALL OTHERS
+-- // =============================================
+
+local AllOthers = CreateSection(
+    "🔴 ALL OTHERS",
+    Color3.fromRGB(255, 70, 70),
+    "ArmsRope • LegShackles • HogRope • Sleepmask • GirlTape",
+    "RESTRAIN ALL",
+    1
+)
+AllOthers.Button.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
+
+AllOthers.Button.MouseButton1Click:Connect(function()
+    local totalPlayers = #Players:GetPlayers() - 1
+    
+    if totalPlayers <= 0 then
+        AllOthers.Button.Text = "NO PLAYERS"
+        AllOthers.Button.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
+        task.wait(1)
+        AllOthers.Button.Text = "RESTRAIN ALL"
+        AllOthers.Button.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
+        return
+    end
+    
+    AllOthers.Button.Text = "RESTRAINING..."
+    AllOthers.Button.BackgroundColor3 = Color3.fromRGB(255, 150, 30)
+    
+    local count = RestrainAll()
+    
+    task.wait(0.3)
+    AllOthers.Button.Text = "✓ " .. count .. " RESTRAINED ✓"
+    AllOthers.Button.BackgroundColor3 = Color3.fromRGB(30, 180, 60)
+    AllOthers.Notify.Text = "✅ " .. count .. " players fully restrained!"
+    
+    task.wait(2)
+    AllOthers.Button.Text = "RESTRAIN ALL"
+    AllOthers.Button.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
+    AllOthers.Notify.Text = ""
+end)
+
+-- // =============================================
+-- // SECTION 2: HELP OTHERS
+-- // =============================================
+
+local HelpOthers = CreateSection(
+    "🟢 HELP OTHERS",
+    Color3.fromRGB(50, 200, 80),
+    "Unequips ALL restraints + stops freeze spam on everyone",
+    "FREE ALL",
+    2
+)
+HelpOthers.Button.BackgroundColor3 = Color3.fromRGB(30, 15
